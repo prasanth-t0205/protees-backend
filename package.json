@@ -1,0 +1,30 @@
+{
+  "name": "protees-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "exisjs dev",
+    "build": "exisjs build",
+    "start": "node .exis/server/main.js",
+    "test": "exisjs test",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix"
+  },
+  "dependencies": {
+    "exisjs": "^0.11.1"
+  },
+  "devDependencies": {
+    "@exisjs/cli": "^0.11.1",
+    "@types/node": "^24.19.2",
+    "prettier": "^3.9.10",
+    "typescript": "^5.9.3",
+    "eslint": "^10.13.0",
+    "@eslint/js": "^10.0.1",
+    "eslint-config-prettier": "^10.1.8",
+    "typescript-eslint": "^8.72.1"
+  }
+}
