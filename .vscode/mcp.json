@@ -1,0 +1,15 @@
+{
+  "servers": {
+    "exisjs-mcp": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${workspaceFolder}/node_modules/@exisjs/mcp/dist/index.js"
+      ],
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "WORKSPACE_ROOT": "${workspaceFolder}"
+      }
+    }
+  }
+}

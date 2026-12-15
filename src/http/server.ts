@@ -1,3 +1,4 @@
+import '../database/db'
 import { exis } from 'exisjs'
 
 export default exis({
