@@ -2,29 +2,34 @@ import { controller, route } from 'exisjs/router'
 import * as userService from './service'
 import { createUserSchema, userParamsSchema } from './schema'
 
-// Example only: public so it works before sign-in exists. Remove the
-// `public: true` lines once req.user is set
 export default controller({
   getUsers: route.get('/', {
-    public: true,
+    roles: ['admin'],
+    tags: ['Users'],
+    summary: 'List all users (admin only)',
     async handle() {
       return userService.getUsers()
-    }
+    },
   }),
 
   getUserById: route.get('/:id', {
-    public: true,
+    roles: ['admin'],
+    tags: ['Users'],
+    summary: 'Get user by ID (admin only)',
     params: userParamsSchema,
     async handle({ params }) {
       return userService.getUserById(params.id)
-    }
+    },
   }),
 
   createUser: route.post('/', {
-    public: true,
+    roles: ['admin'],
+    httpCode: 201,
+    tags: ['Users'],
+    summary: 'Create user (admin only)',
     body: createUserSchema,
     async handle({ body }) {
       return userService.createUser(body)
-    }
-  })
+    },
+  }),
 })

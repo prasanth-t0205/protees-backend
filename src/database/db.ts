@@ -18,6 +18,8 @@ export const collections = {
   products: getCollection('products'),
   orders: getCollection('orders'),
   settings: getCollection('settings'),
+  rateLimits: getCollection('rate_limits'),
+  passwordResets: getCollection('password_resets'),
 }
 
 registerDatabase({

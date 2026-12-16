@@ -1,12 +1,21 @@
 import '../database/db'
+import '../common/auth/user'
 import { exis } from 'exisjs'
+import { blockSuspiciousProbes, mongoSanitize, rateLimit } from 'exisjs/middleware'
 
 export default exis({
-  async onStart(_app) {
-    // Runs once before the server accepts requests: register providers,
-    // warm caches, start background workers.
-    // Databases: call registerDatabase() (see src/database/db) and ExisJS
-    // connects them right after this and disconnects them on shutdown.
+  async onStart(app) {
+    // Strip `$` and `.` keys before handlers to protect MongoDB queries from operator injection
+    app.use(mongoSanitize({ allowDots: false }))
+    app.use(blockSuspiciousProbes({ blackhole: true, silent: true }))
+    app.use(
+      rateLimit({
+        windowMs: 60_000,
+        max: 200,
+        message: 'Too many requests, please slow down',
+        keyGenerator: (req) => req.ip,
+      })
+    )
   },
 
   async onReady(_app) {
