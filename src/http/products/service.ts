@@ -2,9 +2,10 @@ import { ObjectId, type Filter } from 'mongodb'
 import { paginate, getPaginationSkip } from 'exisjs'
 import { HttpError } from 'exisjs/error'
 import { getCollection } from '../../database/db'
+import { deleteUnreferencedMediaUploads } from '../../common/utils/media-cleanup'
 import { escapeRegex, slugify, stripDocumentId } from '../../common/utils/strings'
-import { extractUploadFilename, tryDeleteUploadedFiles } from '../uploads/service'
 import type { CreateProductsInput, Products } from '../../models/Products'
+import type { StoreSettings } from '../../models/Settings'
 import type { CreateProductsDto, ProductsQueryDto, UpdateProductsDto } from './schema'
 
 type ProductDocument = CreateProductsInput & {
@@ -13,7 +14,35 @@ type ProductDocument = CreateProductsInput & {
   updatedAt: Date
 }
 
+type SettingsDocument = StoreSettings & {
+  key: 'store'
+}
+
 const productCollection = () => getCollection<ProductDocument>('products')
+const settingsCollection = () => getCollection<SettingsDocument>('settings')
+
+async function syncProductOfTheWeek(previousSlug: string, nextSlug: string | null): Promise<void> {
+  if (nextSlug === null) {
+    await settingsCollection().updateOne(
+      { key: 'store', productOfTheWeekSlug: previousSlug },
+      { $unset: { productOfTheWeekSlug: 1 }, $set: { updatedAt: new Date() } }
+    )
+    return
+  }
+
+  if (nextSlug !== previousSlug) {
+    const now = new Date()
+    await settingsCollection().updateOne(
+      { key: 'store', productOfTheWeekSlug: previousSlug },
+      { $set: { productOfTheWeekSlug: nextSlug, updatedAt: now } }
+    )
+    await settingsCollection().updateOne(
+      { key: 'store', 'heroSlides.productSlug': previousSlug },
+      { $set: { 'heroSlides.$[slide].productSlug': nextSlug, updatedAt: now } },
+      { arrayFilters: [{ 'slide.productSlug': previousSlug }] }
+    )
+  }
+}
 
 function buildLookupFilter(idOrSlug: string): Filter<ProductDocument> {
   return ObjectId.isValid(idOrSlug)
@@ -168,62 +197,22 @@ export async function updateProduct(idOrSlug: string, data: UpdateProductsDto): 
   )
   if (!updated) throw HttpError.notFound('Product')
 
+  await syncProductOfTheWeek(current.slug, updated.active ? updated.slug : null)
+
   const nextSet = new Set(nextImages)
   const removedUrls = prevImages.filter((url) => !nextSet.has(url))
   if (removedUrls.length > 0) {
-    await deleteUnreferencedProductUploads(removedUrls, current._id)
+    await deleteUnreferencedMediaUploads(removedUrls, { productId: current._id })
   }
 
   return toProduct(updated)
-}
-
-export async function listAllReferencedProductImageUrls(): Promise<string[]> {
-  const docs = await productCollection()
-    .find({}, { projection: { image: 1, images: 1 } })
-    .toArray()
-  const urls: string[] = []
-  for (const doc of docs) {
-    if (doc.image) urls.push(doc.image)
-    if (Array.isArray(doc.images)) urls.push(...doc.images)
-  }
-  return urls
-}
-
-async function deleteUnreferencedProductUploads(
-  candidateUrls: string[],
-  excludeProductId?: ObjectId
-): Promise<void> {
-  const candidates = candidateUrls
-    .map((u) => extractUploadFilename(u))
-    .filter((f): f is string => f !== null)
-  if (candidates.length === 0) return
-
-  const otherDocs = await productCollection()
-    .find(
-      excludeProductId ? { _id: { $ne: excludeProductId } } : {},
-      { projection: { image: 1, images: 1 } }
-    )
-    .toArray()
-
-  const stillReferenced = new Set<string>()
-  for (const doc of otherDocs) {
-    const urls = [doc.image, ...(doc.images ?? [])]
-    for (const u of urls) {
-      const name = u ? extractUploadFilename(u) : null
-      if (name) stillReferenced.add(name)
-    }
-  }
-
-  const unused = candidates.filter((name) => !stillReferenced.has(name))
-  if (unused.length > 0) {
-    await tryDeleteUploadedFiles(unused)
-  }
 }
 
 export async function deleteProduct(idOrSlug: string): Promise<boolean> {
   const deleted = await productCollection().findOneAndDelete(buildLookupFilter(idOrSlug))
   if (!deleted) throw HttpError.notFound('Product')
 
-  await deleteUnreferencedProductUploads([deleted.image, ...(deleted.images ?? [])])
+  await syncProductOfTheWeek(deleted.slug, null)
+  await deleteUnreferencedMediaUploads([deleted.image, ...(deleted.images ?? [])])
   return true
 }

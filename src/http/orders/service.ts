@@ -148,6 +148,7 @@ export async function createWhatsAppOrder(
       createdAt: now,
       upiOnWhatsAppEnabled: settings.upiOnWhatsAppEnabled,
       codEnabled: settings.codEnabled,
+      template: settings.whatsappTemplates.orderCheckout,
     })
 
     const doc: OrderDocument = {

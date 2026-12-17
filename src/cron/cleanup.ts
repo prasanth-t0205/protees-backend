@@ -1,6 +1,6 @@
 import { cron, CronExpression } from 'exisjs/cron'
+import { listAllReferencedMediaUrls } from '../common/utils/media-cleanup'
 import { expireStalePendingOrders } from '../http/orders/fulfillment.service'
-import { listAllReferencedProductImageUrls } from '../http/products/service'
 import { cleanupOrphanUploads } from '../http/uploads/service'
 
 export default cron({
@@ -10,7 +10,7 @@ export default cron({
   preventOverlap: true,
   async run({ log }) {
     const expiredCount = await expireStalePendingOrders()
-    const referencedUrls = await listAllReferencedProductImageUrls()
+    const referencedUrls = await listAllReferencedMediaUrls()
     const removedUploads = await cleanupOrphanUploads(referencedUrls)
     log.info(
       `Expired ${expiredCount} stale Pending Chat order(s); cleaned ${removedUploads} orphan upload(s)`

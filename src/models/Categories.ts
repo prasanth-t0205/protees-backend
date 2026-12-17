@@ -3,6 +3,7 @@ export interface Category {
   handle: string
   title: string
   note: string
+  image?: string
   createdAt?: Date
   updatedAt?: Date
 }

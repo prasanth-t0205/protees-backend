@@ -1,6 +1,90 @@
 import { randomInt } from 'node:crypto'
 import type { OrderItem } from '../../models/Orders'
+import type { WhatsAppTemplates } from '../../models/Settings'
 import type { CreateOrderDto } from './schema'
+
+export const DEFAULT_WHATSAPP_TEMPLATES: WhatsAppTemplates = {
+  orderCheckout: [
+    '*{{brand}} — NEW ORDER REQUEST*',
+    '----------------------------------------',
+    '*Order Ref:* {{orderId}}',
+    '{{placedLine}}',
+    '',
+    '*ITEMIZED BAG ({{totalUnits}} {{unitLabel}})*',
+    '{{itemsList}}',
+    '',
+    '*PRICING SUMMARY*',
+    'Subtotal: {{subtotal}}',
+    'Shipping: {{shipping}}',
+    '*Total Payable:* *{{total}}*',
+    '',
+    '{{customerSection}}',
+    '',
+    '{{addressSection}}',
+    '',
+    '{{noteSection}}',
+    '----------------------------------------',
+    '_Payment:_ {{paymentSummary}}',
+    'Please confirm stock availability and share payment/dispatch details.',
+  ].join('\n'),
+  returnRequest: [
+    '*{{brand}} — {{requestTypeUpper}} REQUEST*',
+    '----------------------------------------',
+    '*Order Ref:* {{orderId}}',
+    '*Request Type:* {{requestType}}',
+    '*Item:* {{itemName}}',
+    '{{sizeLines}}',
+    '',
+    '*CUSTOMER & PICKUP DETAILS*',
+    'Name: {{customerName}}',
+    'Phone: {{phone}}',
+    'Pickup Address: {{pickupAddress}}',
+    '',
+    '{{notesSection}}',
+    '----------------------------------------',
+    'Please confirm pickup scheduling and next steps for this request.',
+  ].join('\n'),
+  exchangeInquiry: [
+    '*{{brand}} — {{exchangeDays}}-DAY SIZE EXCHANGE*',
+    '----------------------------------------',
+    '*Order Ref:* {{orderId}}',
+    '',
+    'Hi {{brandName}} team, I would like to request a size exchange under the {{exchangeDays}}-day exchange policy.',
+    'Please share the pickup and replacement availability details.',
+  ].join('\n'),
+  orderInquiry: [
+    '*{{brand}} — ORDER STATUS INQUIRY*',
+    '----------------------------------------',
+    '*Order Ref:* {{orderId}}',
+    '',
+    'Hi {{brandName}} team, I am following up on my order status and dispatch timeline.',
+  ].join('\n'),
+  supportInquiry: [
+    '*{{brand}} — CUSTOMER SUPPORT*',
+    '----------------------------------------',
+    'Hi {{brandName}} team, I would like assistance with sizing, product details, or an order.',
+  ].join('\n'),
+  adminOrderReply:
+    'Hi {{customerName}}, regarding your {{brandName}} order {{orderId}} ({{itemsSummary}}): ',
+}
+
+export function renderWhatsAppTemplate(
+  template: string,
+  variables: Record<string, string | number | undefined>,
+  options?: { preserveTrailingSpace?: boolean }
+): string {
+  const rendered = template
+    .replace(/\r\n/g, '\n')
+    .replace(/\{\{([a-zA-Z0-9_]+)\}\}/g, (_, key: string) => {
+      const value = variables[key]
+      return value === undefined ? '' : String(value)
+    })
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^\n+/, '')
+
+  return options?.preserveTrailingSpace ? rendered : rendered.trim()
+}
 
 const ORDER_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 
@@ -58,6 +142,7 @@ export function buildWhatsAppOrderUrl(opts: {
   createdAt?: Date | string
   upiOnWhatsAppEnabled?: boolean
   codEnabled?: boolean
+  template?: string
 }): string {
   const totalUnits = opts.items.reduce((sum, item) => sum + item.qty, 0)
   const itemLines = opts.items.flatMap((item, idx) => [
@@ -86,39 +171,37 @@ export function buildWhatsAppOrderUrl(opts: {
       ? `${paymentMethods.join(' / ')} confirmation on WhatsApp`
       : 'Manual payment confirmation on WhatsApp'
 
-  const storeHeading = (opts.brandName?.trim() || 'Protees').toUpperCase()
+  const brandName = opts.brandName?.trim() || 'Protees'
+  const storeHeading = brandName.toUpperCase()
+  const customerSection =
+    customerLines.length > 0 ? ['*CUSTOMER DETAILS*', ...customerLines].join('\n') : ''
+  const addressSection = `${addressHeading}\n${opts.addressSummary}`
+  const noteSection = opts.note?.trim() ? `*ORDER NOTE*\n${opts.note.trim()}` : ''
 
-  const lines = [
-    `*${storeHeading} — NEW ORDER REQUEST*`,
-    '----------------------------------------',
-    `*Order Ref:* ${opts.orderId}`,
-    ...(placedAt ? [`*Placed:* ${placedAt}`] : []),
-    '',
-    `*ITEMIZED BAG (${totalUnits} ${totalUnits === 1 ? 'item' : 'items'})*`,
-    ...itemLines,
-    '',
-    '*PRICING SUMMARY*',
-    `Subtotal: ${formatRupee(opts.subtotal)}`,
-    `Shipping: ${opts.shipping === 0 ? 'Complimentary' : formatRupee(opts.shipping)}`,
-    `*Total Payable:* *${formatRupee(opts.total)}*`,
-  ]
-
-  if (customerLines.length > 0) {
-    lines.push('', '*CUSTOMER DETAILS*', ...customerLines)
-  }
-
-  lines.push('', addressHeading, opts.addressSummary)
-
-  if (opts.note?.trim()) {
-    lines.push('', '*ORDER NOTE*', opts.note.trim())
-  }
-
-  lines.push(
-    '----------------------------------------',
-    `_Payment:_ ${paymentSummary}`,
-    'Please confirm stock availability and share payment/dispatch details.',
+  const body = renderWhatsAppTemplate(
+    opts.template?.trim() ? opts.template : DEFAULT_WHATSAPP_TEMPLATES.orderCheckout,
+    {
+      brand: storeHeading,
+      brandName,
+      orderId: opts.orderId,
+      placedAt,
+      placedLine: placedAt ? `*Placed:* ${placedAt}` : '',
+      totalUnits,
+      unitLabel: totalUnits === 1 ? 'item' : 'items',
+      itemsList: itemLines.join('\n'),
+      subtotal: formatRupee(opts.subtotal),
+      shipping: opts.shipping === 0 ? 'Complimentary' : formatRupee(opts.shipping),
+      total: formatRupee(opts.total),
+      customerName: opts.customerName,
+      customerPhone: opts.customerPhone,
+      customerEmail: opts.customerEmail ?? '',
+      customerSection,
+      addressSection,
+      noteSection,
+      paymentSummary,
+    }
   )
 
   const cleanNumber = opts.whatsappNumber.replace(/[^\d]/g, '') || opts.whatsappNumber
-  return `https://wa.me/${cleanNumber}?text=${encodeURIComponent(lines.join('\n'))}`
+  return `https://wa.me/${cleanNumber}?text=${encodeURIComponent(body)}`
 }

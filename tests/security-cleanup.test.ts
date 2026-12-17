@@ -2,7 +2,7 @@ import { describe, it, expect, startTestServer } from 'exisjs/testing'
 import app from '../src/http/server'
 import { signAuthToken } from '../src/common/auth/jwt'
 import { getCollection } from '../src/database/db'
-import { listAllReferencedProductImageUrls } from '../src/http/products/service'
+import { listAllReferencedMediaUrls } from '../src/common/utils/media-cleanup'
 import { cleanupOrphanUploads } from '../src/http/uploads/service'
 
 const VALID_PNG = Buffer.from([
@@ -121,7 +121,7 @@ describe('Orphan Upload Cleanup & WhatsApp Link Settings', () => {
       expect((await server.request(fileA.url)).status).toBe(200)
 
       // Cron orphan sweep removes fileOrphan (unreferenced) while keeping fileA (referenced by Product 2)
-      const swept = await cleanupOrphanUploads(await listAllReferencedProductImageUrls(), {
+      const swept = await cleanupOrphanUploads(await listAllReferencedMediaUrls(), {
         minAgeMs: 0,
       })
       expect(swept >= 1).toBe(true)
