@@ -3,13 +3,15 @@ import type { AddressLabel } from './Users'
 
 export type OrderSize = 'S' | 'M' | 'L' | 'XL' | 'XXL' | '3XL'
 
-export type OrderStatus =
-  | 'Pending Chat'
-  | 'Confirmed'
-  | 'Dispatched'
-  | 'Delivered'
-  | 'Cancelled'
-  | 'Expired'
+export type OrderStatus = 'Enquiry' | 'Confirmed' | 'Delivered' | 'Cancelled'
+
+/** Maps legacy 6-state values in existing DB rows cleanly into the 4 current statuses. */
+export function normalizeOrderStatus(raw: string): OrderStatus {
+  if (raw === 'Confirmed' || raw === 'Dispatched') return 'Confirmed'
+  if (raw === 'Delivered') return 'Delivered'
+  if (raw === 'Cancelled' || raw === 'Expired') return 'Cancelled'
+  return 'Enquiry'
+}
 
 export interface OrderItem {
   slug: string
@@ -71,6 +73,7 @@ export interface OrderDocument {
   tracking?: OrderTrackingInfo
   whatsappUrl: string
   idempotencyKey?: string
+  enquiryFingerprint?: string
   expiresAt: Date
   confirmedAt?: Date
   createdAt: Date
@@ -141,8 +144,11 @@ export function toPublicOrder(doc: OrderDocument): PublicOrder {
     shipping: doc.shipping,
     total: doc.total,
     ...(doc.note ? { note: doc.note } : {}),
-    status: doc.status,
-    statusHistory: doc.statusHistory,
+    status: normalizeOrderStatus(doc.status),
+    statusHistory: doc.statusHistory.map((entry) => ({
+      ...entry,
+      status: normalizeOrderStatus(entry.status),
+    })),
     ...(doc.tracking ? { tracking: doc.tracking } : {}),
     whatsappUrl: doc.whatsappUrl,
     expiresAt: doc.expiresAt,
@@ -161,9 +167,9 @@ export function toGuestTrackedOrder(doc: OrderDocument): GuestTrackedOrder {
     subtotal: doc.subtotal,
     shipping: doc.shipping,
     total: doc.total,
-    status: doc.status,
+    status: normalizeOrderStatus(doc.status),
     statusHistory: doc.statusHistory.map(({ status, at, note }) => ({
-      status,
+      status: normalizeOrderStatus(status),
       at,
       ...(note ? { note } : {}),
     })),

@@ -4,6 +4,7 @@ import { HttpError } from 'exisjs/error'
 import { getCollection } from '../../database/db'
 import { escapeRegex } from '../../common/utils/strings'
 import {
+  normalizeOrderStatus,
   toPublicOrder,
   type OrderDocument,
   type OrderStatus,
@@ -13,12 +14,17 @@ import {
 import type { AdminOrdersQuery, UpdateOrderStatusDto } from './schema'
 
 const ALLOWED_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
-  'Pending Chat': ['Confirmed', 'Cancelled', 'Expired'],
-  Confirmed: ['Dispatched', 'Delivered', 'Cancelled'],
-  Dispatched: ['Delivered', 'Cancelled'],
+  Enquiry: ['Confirmed', 'Cancelled'],
+  Confirmed: ['Delivered', 'Cancelled'],
   Delivered: [],
   Cancelled: ['Confirmed'],
-  Expired: ['Confirmed', 'Cancelled'],
+}
+
+const LEGACY_STATUS_MATCH: Record<OrderStatus, string[]> = {
+  Enquiry: ['Enquiry', 'Pending Chat'],
+  Confirmed: ['Confirmed', 'Dispatched'],
+  Delivered: ['Delivered'],
+  Cancelled: ['Cancelled', 'Expired'],
 }
 
 const ordersCol = () => getCollection<OrderDocument>('orders')
@@ -27,7 +33,7 @@ export async function listOrdersForAdmin(query: Partial<AdminOrdersQuery> = {}) 
   const { skip, limit, page } = getPaginationSkip(query)
   const filter: Record<string, unknown> = {}
   if (query.status) {
-    filter.status = query.status
+    filter.status = { $in: LEGACY_STATUS_MATCH[query.status] ?? [query.status] }
   }
   if (query.search?.trim()) {
     const safeRegex = new RegExp(escapeRegex(query.search.trim()), 'i')
@@ -60,12 +66,10 @@ export async function getOrdersSummary(): Promise<OrdersSummary> {
     .toArray()
 
   const countsByStatus: Record<OrderStatus, number> = {
-    'Pending Chat': 0,
+    Enquiry: 0,
     Confirmed: 0,
-    Dispatched: 0,
     Delivered: 0,
     Cancelled: 0,
-    Expired: 0,
   }
 
   let totalOrders = 0
@@ -74,15 +78,14 @@ export async function getOrdersSummary(): Promise<OrdersSummary> {
   let pendingChatVolume = 0
 
   for (const row of rows) {
-    if (row._id in countsByStatus) {
-      countsByStatus[row._id] = row.count
-    }
+    const normalized = normalizeOrderStatus(row._id)
+    countsByStatus[normalized] += row.count
     totalOrders += row.count
 
-    if (row._id === 'Confirmed' || row._id === 'Dispatched' || row._id === 'Delivered') {
+    if (normalized === 'Confirmed' || normalized === 'Delivered') {
       confirmedRevenue += row.volume
       confirmedCount += row.count
-    } else if (row._id === 'Pending Chat') {
+    } else if (normalized === 'Enquiry') {
       pendingChatVolume += row.volume
     }
   }
@@ -113,13 +116,14 @@ export async function updateOrderByAdmin(
   }
 
   const now = new Date()
-  const nextStatus = dto.status ?? existing.status
+  const currentStatus = normalizeOrderStatus(existing.status)
+  const nextStatus = dto.status ?? currentStatus
 
-  if (dto.status !== undefined && dto.status !== existing.status) {
-    const allowed = ALLOWED_TRANSITIONS[existing.status] ?? []
+  if (dto.status !== undefined && dto.status !== currentStatus) {
+    const allowed = ALLOWED_TRANSITIONS[currentStatus] ?? []
     if (!allowed.includes(dto.status)) {
       throw HttpError.badRequest(
-        `Cannot transition order from '${existing.status}' to '${dto.status}'`
+        `Cannot transition order from '${currentStatus}' to '${dto.status}'`
       )
     }
   }
@@ -149,7 +153,7 @@ export async function updateOrderByAdmin(
     : existing.tracking
 
   const shouldAppendHistory =
-    (dto.status !== undefined && dto.status !== existing.status) || Boolean(dto.note?.trim())
+    (dto.status !== undefined && dto.status !== currentStatus) || Boolean(dto.note?.trim())
 
   const historyEntry = {
     status: nextStatus,
@@ -158,8 +162,7 @@ export async function updateOrderByAdmin(
     updatedBy: adminEmail,
   }
 
-  const isConfirmedState =
-    nextStatus === 'Confirmed' || nextStatus === 'Dispatched' || nextStatus === 'Delivered'
+  const isConfirmedState = nextStatus === 'Confirmed' || nextStatus === 'Delivered'
 
   const updateOps: Record<string, unknown> = {
     $set: {
@@ -187,25 +190,25 @@ export async function updateOrderByAdmin(
 }
 
 /**
- * Transitions stale `Pending Chat` intents past `expiresAt` to `Expired`.
+ * Transitions stale `Enquiry` intents past `expiresAt` to `Cancelled`.
  * Safe to call repeatedly from cron jobs and integration tests.
  */
 export async function expireStalePendingOrders(now: Date = new Date()): Promise<number> {
   const result = await ordersCol().updateMany(
     {
-      status: 'Pending Chat',
+      status: { $in: ['Enquiry', 'Pending Chat'] as unknown as OrderStatus[] },
       expiresAt: { $lte: now },
     },
     {
       $set: {
-        status: 'Expired',
+        status: 'Cancelled',
         updatedAt: now,
       },
       $push: {
         statusHistory: {
-          status: 'Expired',
+          status: 'Cancelled',
           at: now,
-          note: 'Automatically expired after 48h without WhatsApp confirmation',
+          note: 'Automatically cancelled after 48h without WhatsApp confirmation',
         },
       },
     }

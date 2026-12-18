@@ -143,16 +143,26 @@ describe('Orphan Upload Cleanup & WhatsApp Link Settings', () => {
       })
       expect(patchSettingsRes.status).toBe(200)
 
+      const probeToken = await signAuthToken({
+        id: `probe-${suffix}`,
+        email: `probe-${suffix}@protees-test.in`,
+        name: 'Settings Probe',
+        role: 'customer',
+      })
+      const probePhone = `9${String(Date.now()).slice(-9)}`
       const orderRes = await server.request('/orders', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${probeToken}`,
+        },
         body: JSON.stringify({
           items: [{ slug: slug2, colour: 'Black', size: 'M', qty: 1 }],
-          customer: { name: 'Settings Probe', phone: '9876543210' },
+          customer: { name: 'Settings Probe', phone: probePhone },
           address: {
             label: 'Home',
             recipient: 'Settings Probe',
-            phone: '9876543210',
+            phone: probePhone,
             line1: '10 Cathedral Road',
             city: 'Chennai',
             state: 'Tamil Nadu',

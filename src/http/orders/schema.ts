@@ -5,12 +5,10 @@ import { AddressLabelEnum } from '../profile/schema'
 export const OrderSizeEnum = ['S', 'M', 'L', 'XL', 'XXL', '3XL'] as const
 
 export const OrderStatusEnum = [
-  'Pending Chat',
+  'Enquiry',
   'Confirmed',
-  'Dispatched',
   'Delivered',
   'Cancelled',
-  'Expired',
 ] as const
 
 export const OrderItemInputSchema = tex.object({

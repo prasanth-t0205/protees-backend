@@ -1,5 +1,8 @@
 export type ProductFit = 'Oversized' | 'Classic' | 'Relaxed'
 
+export const PRODUCT_SIZES = ['S', 'M', 'L', 'XL', 'XXL', '3XL'] as const
+export type ProductSize = (typeof PRODUCT_SIZES)[number]
+
 export interface ProductSwatch {
   name: string
   hex: string
@@ -16,6 +19,7 @@ export interface Products {
   image: string
   images: string[]
   swatches: ProductSwatch[]
+  sizes?: ProductSize[]
   rating: number
   reviews: number
   label?: string

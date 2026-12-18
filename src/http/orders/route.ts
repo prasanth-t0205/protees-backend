@@ -12,16 +12,16 @@ import {
 
 export default controller({
   create: route.post('/', {
-    public: true,
     httpCode: 201,
     tags: ['Orders'],
-    summary: 'Create a WhatsApp order intent with server-verified pricing',
+    summary: 'Create a WhatsApp enquiry with server-verified pricing (authenticated)',
     body: CreateOrderSchema,
     handle: async ({ body, req }) => {
+      const user = requireUser(req)
       const headerVal = req.headers['idempotency-key']
       const headerIdempotencyKey = Array.isArray(headerVal) ? headerVal[0] : headerVal
       const data = await service.createWhatsAppOrder(body, {
-        userId: req.user?.id,
+        userId: user.id,
         headerIdempotencyKey,
       })
       return { success: true, data }

@@ -17,6 +17,8 @@ describe('Customer Profile, WhatsApp Orders, Tracking & Expiry Cron', () => {
   let adminToken = ''
   let customerToken = ''
   let customerId = ''
+  let secondCustomerToken = ''
+  let secondCustomerId = ''
   let createdProductId = ''
   const createdOrderIds: string[] = []
 
@@ -133,9 +135,9 @@ describe('Customer Profile, WhatsApp Orders, Tracking & Expiry Cron', () => {
   it('creates server-priced WhatsApp orders with idempotency, customer scoping, and secure guest tracking', async () => {
     const custAuth = `Bearer ${customerToken}`
 
-    // Rejects unavailable colour or missing product
-    const badColour = await api.post('/orders', {
-      items: [{ slug: testProductSlug, colour: 'Neon Pink', size: 'M', qty: 1 }],
+    // Rejects unauthenticated order creation
+    const unauthOrder = await api.post('/orders', {
+      items: [{ slug: testProductSlug, colour: 'Black', size: 'M', qty: 1 }],
       customer: { name: 'Arun K', phone: '9876543210' },
       address: {
         label: 'Home',
@@ -147,6 +149,24 @@ describe('Customer Profile, WhatsApp Orders, Tracking & Expiry Cron', () => {
         pincode: '600018',
       },
     })
+    expect(unauthOrder.status).toBe(401)
+
+    // Rejects unavailable colour or missing product
+    const badColour = await api
+      .post('/orders', {
+        items: [{ slug: testProductSlug, colour: 'Neon Pink', size: 'M', qty: 1 }],
+        customer: { name: 'Arun K', phone: '9876543210' },
+        address: {
+          label: 'Home',
+          recipient: 'Arun K',
+          phone: '9876543210',
+          line1: '14 Anna Salai',
+          city: 'Chennai',
+          state: 'Tamil Nadu',
+          pincode: '600018',
+        },
+      })
+      .set('Authorization', custAuth)
     expect(badColour.status).toBe(400)
 
     // Qty 1 @ ₹650 => subtotal 650, shipping 79, total 729; idempotency prevents duplicates.
@@ -188,7 +208,7 @@ describe('Customer Profile, WhatsApp Orders, Tracking & Expiry Cron', () => {
     expect(order1.subtotal).toBe(650)
     expect(order1.shipping).toBe(79)
     expect(order1.total).toBe(729)
-    expect(order1.status).toBe('Pending Chat')
+    expect(order1.status).toBe('Enquiry')
     expect(order1.items[0].colour).toBe('Rama Blue')
     expect(order1.whatsappUrl.includes('wa.me/')).toBe(true)
 
@@ -199,25 +219,63 @@ describe('Customer Profile, WhatsApp Orders, Tracking & Expiry Cron', () => {
     expect(createReplay.status).toBe(201)
     expect((createReplay.body as { data: { orderId: string } }).data.orderId).toBe(order1.orderId)
 
-    // Guest order above free-shipping threshold (2 x 650 = 1300 => shipping 0)
-    const guestRes = await api.post('/orders', {
-      items: [{ slug: testProductSlug, colour: 'Black', size: 'XL', qty: 2 }],
-      customer: { name: 'Guest Buyer', phone: '9123456789' },
-      address: {
-        label: 'Home',
-        recipient: 'Guest Buyer',
-        phone: '9123456789',
-        line1: '55 MG Road',
-        city: 'Bengaluru',
-        state: 'Karnataka',
-        pincode: '560001',
-      },
+    // Repeating the same Enquiry without an Idempotency-Key reuses the open Enquiry row
+    const duplicateEnquiry = await api
+      .post('/orders', payload)
+      .set('Authorization', custAuth)
+    expect(duplicateEnquiry.status).toBe(201)
+    expect((duplicateEnquiry.body as { data: { orderId: string } }).data.orderId).toBe(order1.orderId)
+
+    // Second customer order above free-shipping threshold (2 x 650 = 1300 => shipping 0)
+    const secondReg = await api.post('/auth/register', {
+      name: 'Second Buyer',
+      email: `second-${runSuffix}@protees-test.in`,
+      phone: '9123456789',
+      password: customerPassword,
     })
-    expect(guestRes.status).toBe(201)
-    const guestOrder = (guestRes.body as { data: { orderId: string; shipping: number; total: number } }).data
+    expect(secondReg.status).toBe(201)
+    const secondRegBody = secondReg.body as { token: string; user: { id: string } }
+    secondCustomerToken = secondRegBody.token
+    secondCustomerId = secondRegBody.user.id
+
+    const secondOrderRes = await api
+      .post('/orders', {
+        items: [{ slug: testProductSlug, colour: 'Black', size: 'XL', qty: 2 }],
+        customer: { name: 'Second Buyer', phone: '9123456789' },
+        address: {
+          label: 'Home',
+          recipient: 'Second Buyer',
+          phone: '9123456789',
+          line1: '55 MG Road',
+          city: 'Bengaluru',
+          state: 'Karnataka',
+          pincode: '560001',
+        },
+      })
+      .set('Authorization', `Bearer ${secondCustomerToken}`)
+    expect(secondOrderRes.status).toBe(201)
+    const guestOrder = (secondOrderRes.body as { data: { orderId: string; shipping: number; total: number } }).data
     createdOrderIds.push(guestOrder.orderId)
     expect(guestOrder.shipping).toBe(0)
     expect(guestOrder.total).toBe(1300)
+
+    // Open Enquiry cap blocks >3 distinct unconfirmed enquiries for the same customer
+    const capItem2 = await api
+      .post('/orders', { ...payload, items: [{ slug: testProductSlug, colour: 'Black', size: 'S', qty: 1 }] })
+      .set('Authorization', custAuth)
+    expect(capItem2.status).toBe(201)
+    createdOrderIds.push((capItem2.body as { data: { orderId: string } }).data.orderId)
+
+    const capItem3 = await api
+      .post('/orders', { ...payload, items: [{ slug: testProductSlug, colour: 'Black', size: 'M', qty: 1 }] })
+      .set('Authorization', custAuth)
+    expect(capItem3.status).toBe(201)
+    createdOrderIds.push((capItem3.body as { data: { orderId: string } }).data.orderId)
+
+    const capBlocked = await api
+      .post('/orders', { ...payload, items: [{ slug: testProductSlug, colour: 'Black', size: 'XXL', qty: 1 }] })
+      .set('Authorization', custAuth)
+    expect(capBlocked.status).toBe(429)
 
     // Customer /orders/mine only lists customer's order, never guest's order.
     const mineRes = await api.get('/orders/mine').set('Authorization', custAuth)
@@ -251,7 +309,7 @@ describe('Customer Profile, WhatsApp Orders, Tracking & Expiry Cron', () => {
 
     const dispatchRes = await api
       .patch(`/orders/${confirmedId}`, {
-        status: 'Dispatched',
+        status: 'Delivered',
         tracking: {
           courier: 'BlueDart',
           trackingNumber: 'BD123456789',
@@ -261,11 +319,11 @@ describe('Customer Profile, WhatsApp Orders, Tracking & Expiry Cron', () => {
       .set('Authorization', adminAuth)
     expect(dispatchRes.status).toBe(200)
     const dispatched = (dispatchRes.body as { data: { status: string; statusHistory: unknown[]; tracking: { courier: string } } }).data
-    expect(dispatched.status).toBe('Dispatched')
+    expect(dispatched.status).toBe('Delivered')
     expect(dispatched.tracking.courier).toBe('BlueDart')
     expect(dispatched.statusHistory.length).toBe(3)
 
-    // Simulate second order having passed its 48h Pending Chat TTL, then run expiry job
+    // Simulate second order having passed its 48h Enquiry TTL, then run expiry job
     await getCollection<OrderDocument>('orders').updateOne(
       { orderId: staleId },
       { $set: { expiresAt: new Date(Date.now() - 60_000) } }
@@ -274,20 +332,23 @@ describe('Customer Profile, WhatsApp Orders, Tracking & Expiry Cron', () => {
     expect(expiredCount >= 1).toBe(true)
 
     const staleAfter = await getCollection<OrderDocument>('orders').findOne({ orderId: staleId })
-    expect(staleAfter?.status).toBe('Expired')
+    expect(staleAfter?.status).toBe('Cancelled')
 
     const summaryRes = await api.get('/orders/summary').set('Authorization', adminAuth)
     expect(summaryRes.status).toBe(200)
     const summary = (summaryRes.body as { data: { confirmedRevenue: number; countsByStatus: Record<string, number> } }).data
     expect(summary.confirmedRevenue >= 729).toBe(true)
-    expect(summary.countsByStatus.Expired >= 1).toBe(true)
+    expect(summary.countsByStatus.Cancelled >= 1).toBe(true)
 
     // Cleanup test records before MongoDB test context closes
     if (createdOrderIds.length > 0) {
       await getCollection<OrderDocument>('orders').deleteMany({ orderId: { $in: createdOrderIds } })
     }
-    if (customerId && ObjectId.isValid(customerId)) {
-      await getCollection<UserDocument>('users').deleteOne({ _id: new ObjectId(customerId) })
+    const cleanUserIds = [customerId, secondCustomerId].filter((id) => id && ObjectId.isValid(id))
+    if (cleanUserIds.length > 0) {
+      await getCollection<UserDocument>('users').deleteMany({
+        _id: { $in: cleanUserIds.map((id) => new ObjectId(id)) },
+      })
     }
     if (createdProductId) {
       await api.delete(`/products/${createdProductId}`).set('Authorization', adminAuth)

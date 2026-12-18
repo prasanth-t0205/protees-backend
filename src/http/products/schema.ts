@@ -2,6 +2,9 @@ import { tex } from 'exisjs/validator'
 import type { ResolveSchema } from 'exisjs/validator'
 
 import { HEX_COLOR_RE } from '../../common/utils/strings'
+import { PRODUCT_SIZES } from '../../models/Products'
+
+export const ProductSizeSchema = tex.enum(PRODUCT_SIZES)
 
 export const SwatchSchema = tex.object({
   name: tex.string({ min: 1, max: 60 }),
@@ -34,6 +37,7 @@ export const CreateProductsSchema = tex.object({
   image: tex.string({ min: 1, optional: true }),
   images: tex.array(tex.string({ min: 1 }), { max: 4, optional: true }),
   swatches: tex.array(SwatchSchema, { min: 1 }),
+  sizes: tex.array(ProductSizeSchema, { min: 1, max: 6, optional: true }),
   rating: tex.number({ min: 0, max: 5, optional: true }),
   reviews: tex.number({ min: 0, int: true, optional: true }),
   label: tex.string({ optional: true }),
@@ -54,6 +58,7 @@ export const UpdateProductsSchema = tex.object({
   image: tex.string({ min: 1, optional: true }),
   images: tex.array(tex.string({ min: 1 }), { max: 4, optional: true }),
   swatches: tex.array(SwatchSchema, { min: 1, optional: true }),
+  sizes: tex.array(ProductSizeSchema, { min: 1, max: 6, optional: true }),
   rating: tex.number({ min: 0, max: 5, optional: true }),
   reviews: tex.number({ min: 0, int: true, optional: true }),
   label: tex.string({ optional: true }),
@@ -64,7 +69,12 @@ export const UpdateProductsSchema = tex.object({
   active: tex.boolean({ optional: true }),
 })
 
+export const BulkCreateProductsSchema = tex.object({
+  items: tex.array(CreateProductsSchema, { min: 1, max: 100 }),
+})
+
 export type ProductsParamsDto = ResolveSchema<typeof ProductsParamsSchema>
 export type ProductsQueryDto = ResolveSchema<typeof ProductsQuerySchema>
 export type CreateProductsDto = ResolveSchema<typeof CreateProductsSchema>
 export type UpdateProductsDto = ResolveSchema<typeof UpdateProductsSchema>
+export type BulkCreateProductsDto = ResolveSchema<typeof BulkCreateProductsSchema>

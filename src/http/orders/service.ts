@@ -1,12 +1,15 @@
+import crypto from 'node:crypto'
 import type { ObjectId } from 'mongodb'
 import { getPaginationSkip, paginate } from 'exisjs'
 import { HttpError } from 'exisjs/error'
+import { assertNotLimited, consume } from 'exisjs/middleware'
 
 import { getCollection } from '../../database/db'
+import { MongoRateLimitStore } from '../../common/auth/mongo-rate-limit-store'
 import { isValidPhoneNumber, lastTenPhoneDigits } from '../../common/utils/phone'
 import { getSettings } from '../settings/service'
 import { buildWhatsAppOrderUrl, formatAddressSummary, generateOrderCode } from './whatsapp'
-import type { Products } from '../../models/Products'
+import { PRODUCT_SIZES, type Products } from '../../models/Products'
 import {
   toGuestTrackedOrder,
   toPublicOrder,
@@ -14,11 +17,36 @@ import {
   type OrderAddressSnapshot,
   type OrderDocument,
   type OrderItem,
+  type OrderStatus,
   type PublicOrder,
 } from '../../models/Orders'
 import type { CreateOrderDto, CustomerOrdersQuery } from './schema'
 
 const PENDING_CHAT_TTL_MS = 48 * 60 * 60 * 1000
+const MAX_OPEN_ENQUIRIES = 3
+const orderCreateLimits = new MongoRateLimitStore('order_create')
+const ORDER_CREATE_LIMIT = { max: 5, windowMs: 15 * 60_000 }
+
+function buildEnquiryFingerprint(input: {
+  items: OrderItem[]
+  pincode: string
+  line1: string
+  note?: string
+}): string {
+  const normalizedItems = [...input.items]
+    .sort((a, b) =>
+      `${a.slug}|${a.colour}|${a.size}`.localeCompare(`${b.slug}|${b.colour}|${b.size}`)
+    )
+    .map((item) => `${item.slug}|${item.colour}|${item.size}|${item.qty}`)
+    .join(';')
+  const raw = [
+    normalizedItems,
+    input.pincode.trim(),
+    input.line1.trim().toLowerCase(),
+    (input.note ?? '').trim().toLowerCase(),
+  ].join('::')
+  return crypto.createHash('sha256').update(raw).digest('hex')
+}
 
 type ProductDbDoc = Omit<Products, 'id'> & { _id: ObjectId }
 
@@ -91,6 +119,12 @@ export async function createWhatsAppOrder(
       throw HttpError.badRequest(`Product '${slug}' is unavailable or inactive`)
     }
     const colour = resolveCanonicalColour(product, item.colour)
+    const availableSizes = product.sizes?.length ? product.sizes : PRODUCT_SIZES
+    if (!(availableSizes as readonly string[]).includes(item.size)) {
+      throw HttpError.badRequest(
+        `Size '${item.size}' is not available for '${product.name}' (available: ${availableSizes.join(', ')})`
+      )
+    }
     const price = product.price
     const lineTotal = price * item.qty
     return {
@@ -129,6 +163,43 @@ export async function createWhatsAppOrder(
   const now = new Date()
   const expiresAt = new Date(now.getTime() + PENDING_CHAT_TTL_MS)
 
+  const enquiryFingerprint = buildEnquiryFingerprint({
+    items: pricedItems,
+    pincode: dto.address.pincode,
+    line1: dto.address.line1,
+    note,
+  })
+
+  const openFilter = {
+    $or: [
+      ...(options.userId ? [{ userId: options.userId }] : []),
+      { 'customer.phoneLastTen': customerPhoneLastTen },
+    ],
+    status: { $in: ['Enquiry', 'Pending Chat'] as unknown as OrderStatus[] },
+    expiresAt: { $gt: now },
+  }
+
+  // Reuse an existing open Enquiry when the customer submits the same bag again (e.g. closed WhatsApp tab).
+  const existingDuplicateEnquiry = await ordersCol().findOne({
+    ...openFilter,
+    enquiryFingerprint,
+  })
+  if (existingDuplicateEnquiry) {
+    return toPublicOrder(existingDuplicateEnquiry)
+  }
+
+  // Prevent flooding the fulfillment queue with excessive unconfirmed Enquiries.
+  const openEnquiryCount = await ordersCol().countDocuments(openFilter)
+  if (openEnquiryCount >= MAX_OPEN_ENQUIRIES) {
+    throw HttpError.tooManyRequests(
+      `You already have ${MAX_OPEN_ENQUIRIES} open WhatsApp enquiries awaiting confirmation. Complete or wait for an existing enquiry before starting another.`
+    )
+  }
+
+  const rateLimitKey = options.userId ?? customerPhoneLastTen
+  await assertNotLimited(orderCreateLimits, rateLimitKey, ORDER_CREATE_LIMIT)
+  await consume(orderCreateLimits, rateLimitKey, ORDER_CREATE_LIMIT)
+
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const orderId = generateOrderCode()
     const whatsappUrl = buildWhatsAppOrderUrl({
@@ -166,16 +237,17 @@ export async function createWhatsAppOrder(
       shipping,
       total,
       ...(note ? { note } : {}),
-      status: 'Pending Chat',
+      status: 'Enquiry',
       statusHistory: [
         {
-          status: 'Pending Chat',
+          status: 'Enquiry',
           at: now,
-          note: 'Order intent created for WhatsApp checkout',
+          note: 'Enquiry created for WhatsApp checkout',
         },
       ],
       whatsappUrl,
       ...(scopedKey ? { idempotencyKey: scopedKey } : {}),
+      enquiryFingerprint,
       expiresAt,
       createdAt: now,
       updatedAt: now,

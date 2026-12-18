@@ -13,7 +13,7 @@ export default cron({
     const referencedUrls = await listAllReferencedMediaUrls()
     const removedUploads = await cleanupOrphanUploads(referencedUrls)
     log.info(
-      `Expired ${expiredCount} stale Pending Chat order(s); cleaned ${removedUploads} orphan upload(s)`
+      `Cancelled ${expiredCount} stale Enquiry order(s); cleaned ${removedUploads} orphan upload(s)`
     )
   },
 })

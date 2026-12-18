@@ -1,6 +1,7 @@
 import { controller, route } from 'exisjs/router'
 import * as service from './service'
 import {
+  BulkCreateProductsSchema,
   CreateProductsSchema,
   UpdateProductsSchema,
   ProductsParamsSchema,
@@ -40,6 +41,18 @@ export default controller({
     handle: async ({ body }) => {
       const item = await service.createProduct(body)
       return { success: true, data: item }
+    },
+  }),
+
+  bulkCreate: route.post('/bulk', {
+    roles: ['admin'],
+    httpCode: 201,
+    tags: ['Products'],
+    summary: 'Bulk import validated products atomically (admin only)',
+    body: BulkCreateProductsSchema,
+    handle: async ({ body }) => {
+      const items = await service.bulkCreateProducts(body.items)
+      return { success: true, count: items.length, data: items }
     },
   }),
 
