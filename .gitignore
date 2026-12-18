@@ -4,7 +4,7 @@
 .exis/
 dist/
 build/
-uploads/
+storage/
 
 # Dependencies
 node_modules/
